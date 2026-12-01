@@ -13,7 +13,7 @@ from openpyxl.styles import Font
 
 from crm_data import (
     COL_MANAGER, COL_ORDER, COL_REVENUE, EXCLUDE_MANAGERS,
-    count_orders, load_crm, mask_no_events, order_totals, prepare_crm,
+    count_orders, load_crm_revenue_rows, mask_no_events, order_totals,
 )
 from excel_style import (
     ACCENT, ACCENT_2, HEADER_FILL, HEADER_FONT, LOST_FILL, NEG_FONT, NEW_FILL, POS_FONT, POSITIVE,
@@ -29,8 +29,7 @@ def _load_period(path: str, log) -> pd.DataFrame:
     (без ФОНТАНКА ФЕСТ, АНО Медиа ДОМ, бартера), — иначе цифры двух отчётов
     расходятся. EXCLUDE_MANAGERS и мероприятия влияют только на свои срезы.
     """
-    df, _ = prepare_crm(load_crm(path), log=lambda m: log(f"  {m}"))
-    df = df.dropna(subset=[COL_REVENUE]).reset_index(drop=True)
+    df = load_crm_revenue_rows(path, log=lambda m: log(f"  {m}"))
     log(f"  Позиций с выручкой в периметре: {len(df)}")
     return df
 

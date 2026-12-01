@@ -146,6 +146,7 @@ python dohody_import.py "Доходы 2026.xlsx" --apply   # записать в
 app.py                      окно программы, точка входа
 ui_theme.py                 тема в стиле Windows 11: цвета, кнопки, поля, карточки, диалоги
 analytics.py                правила расчёта и Excel-отчёт
+accounting_mapping.py       соответствие строк бухгалтерии проектам CRM и группы статей
 crm_data.py                 загрузка выгрузки, периметр, разбор сумм и дат, клиенты, отрасли
 external_income.py          чтение external_income.json и его агрегаты
 excel_style.py              оформление Excel и графики
@@ -164,9 +165,9 @@ make_icon.py                сборка иконки
 
 ## Что менять, когда меняются данные
 
-Появился новый проект в CRM: добавить его в `PROJECT_GROUP_MAP`, иначе он уйдёт в «НЕ КЛАССИФИЦИРОВАНО» и появится на листе `18а`. Если проект должен попадать в бухгалтерскую таблицу, добавить его и в `ACCOUNTING_ROWS`.
+Появился новый проект в CRM: добавить его в `PROJECT_GROUP_MAP`, иначе он уйдёт в «НЕ КЛАССИФИЦИРОВАНО» и появится на листе `18а`. Если проект должен попадать в бухгалтерскую таблицу, добавить его и в `ACCOUNTING_ROWS` в `accounting_mapping.py`.
 
-Появилась новая строка в файле «Доходы»: добавить в `ACCOUNTING_ROWS`, `ACCOUNTING_BLOCKS` и в `RAW_LABEL_MAP` в `dohody_import.py`.
+Появилась новая строка в файле «Доходы»: добавить её в `ACCOUNTING_ROWS` и `ACCOUNTING_BLOCKS` в `accounting_mapping.py`, а также в `RAW_LABEL_MAP` в `dohody_import.py`.
 
 Сменился состав отдела: поправить `EXCLUDE_MANAGERS` в `crm_data.py` и список `DEFAULT_MANAGERS` в `app.py` (страница «Планы»).
 

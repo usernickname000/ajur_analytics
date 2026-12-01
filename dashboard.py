@@ -11,8 +11,8 @@ import pandas as pd
 
 from crm_data import (
     COL_MANAGER, COL_MONTH, COL_REVENUE, EXCLUDE_MANAGERS,
-    classify_industry, client_rank_mask, count_orders, load_crm, mask_no_events, order_totals,
-    parse_month, pick_industry, prepare_crm,
+    classify_industry, client_rank_mask, count_orders, load_crm_revenue_rows, mask_no_events,
+    order_totals, parse_month, pick_industry,
 )
 
 # Шаблон рядом с модулем (в собранном exe — в папке распаковки, см. build.py)
@@ -25,8 +25,7 @@ def _load_and_prepare(path: str) -> pd.DataFrame:
     Та же загрузка, очистка и периметр (без ФОНТАНКА ФЕСТ, АНО Медиа ДОМ,
     бартера), что у отчёта «Анализ» — иначе KPI дашборда с ним не совпадают.
     """
-    df, _ = prepare_crm(load_crm(path))
-    df = df.dropna(subset=[COL_REVENUE]).reset_index(drop=True)
+    df = load_crm_revenue_rows(path)
     # Колонка должна называться именно 'ОТРАСЛЬ_КЛИЕНТА' — её читает classify_industry()
     df['ОТРАСЛЬ_КЛИЕНТА'] = df.apply(pick_industry, axis=1)
     df['ОТРАСЛЬ_НОРМ'] = df.apply(classify_industry, axis=1)

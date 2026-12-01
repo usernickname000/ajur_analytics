@@ -8,6 +8,7 @@
 import json
 import os
 import re
+from collections.abc import Callable
 from datetime import datetime
 
 import pandas as pd
@@ -443,6 +444,12 @@ def prepare_crm(df, log=None):
                 log(f"Вне периметра: {r['Причина исключения']} — {r['Строк']} строк, "
                     f"{r['Выручка, тыс. руб.']:,.0f} тыс. руб.")
     return df.loc[keep].reset_index(drop=True), excluded
+
+
+def load_crm_revenue_rows(path: str, *, log: Callable[[str], None] | None = None) -> pd.DataFrame:
+    """Загружает позиции с суммой выручки в периметре CRM."""
+    prepared, _ = prepare_crm(load_crm(path), log=log)
+    return prepared.dropna(subset=[COL_REVENUE]).reset_index(drop=True)
 
 
 def count_orders(df, revenue_col=COL_REVENUE):

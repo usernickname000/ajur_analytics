@@ -2,7 +2,7 @@
 # dohody_import.py — Импорт мастер-файла бухгалтерии "Доходы ГГГГ.xlsx"
 #
 # Читает лист "ДОХОДЫ ГГГГ" (тот же макет, что и Доходы_2025.xlsx,
-# на основе которого построен ACCOUNTING_ROWS в analytics.py) и:
+# на основе которого построен ACCOUNTING_ROWS в accounting_mapping.py) и:
 #   1. сопоставляет строки файла с каноническими названиями статей;
 #   2. для строк, которых нет в CRM (крм_projects == []), готовит
 #      обновление external_income.json — БЕЗ ручной перепечатки;
@@ -28,7 +28,7 @@ from datetime import datetime
 
 import openpyxl
 
-from analytics import ACCOUNTING_ROWS
+from accounting_mapping import ACCOUNTING_BLOCKS, ACCOUNTING_ROWS
 
 MONTHS = [f"{m:02d}" for m in range(1, 13)]
 
@@ -368,8 +368,6 @@ def cross_check_subtotals(pw):
     (Total Ads Sales / Total Events Sales / Total Прочие доходы).
     Возвращает список текстовых расхождений (пусто, если всё сошлось).
     """
-    from analytics import ACCOUNTING_BLOCKS
-
     issues = []
     rows_by_canon = {row.canonical: row for row in pw.rows}
 
