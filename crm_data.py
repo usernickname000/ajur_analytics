@@ -15,6 +15,7 @@ import pandas as pd
 
 from manager_roster import FORMER_MANAGERS
 from paths import data_path
+from xlsx_reader import read_crm_excel
 
 
 # ==============================
@@ -364,7 +365,7 @@ def load_crm(path, with_clients=True, required=(COL_ORDER, COL_REVENUE)):
     """
     if not os.path.exists(path):
         raise FileNotFoundError(f"Файл не найден: {path}")
-    df = pd.read_excel(path, dtype=object)
+    df = read_crm_excel(path)
     df.columns = df.columns.map(lambda x: x.strip() if isinstance(x, str) else x)
 
     for i in range(min(3, len(df))):
