@@ -1,6 +1,7 @@
 """Проверки расчётов на небольших выгрузках без рабочих данных."""
 
 import json
+import os
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -10,6 +11,7 @@ from unittest.mock import patch
 from openpyxl import Workbook, load_workbook
 
 from analytics import run_analytics
+from build import DIST_DIR, PROJECT_DIR, build_command
 from comparison import run_comparison
 from dashboard import generate_dashboard
 from dohody_import import apply_to_external_income, build_crm_reference, parse_workbook
@@ -68,6 +70,19 @@ def read_dashboard(path: Path) -> dict:
     html = path.read_text(encoding='utf-8')
     raw_payload = html.split('const DATA = ', 1)[1]
     return json.JSONDecoder().raw_decode(raw_payload)[0]
+
+
+class BuildTests(unittest.TestCase):
+    def test_build_paths_and_dashboard_template(self) -> None:
+        """Шаблон попадает в exe, а рабочие файлы сборки идут во временную папку."""
+        with TemporaryDirectory() as directory:
+            staging_dir = Path(directory)
+            command = build_command(staging_dir)
+
+        self.assertEqual(Path(command[command.index('--specpath') + 1]), staging_dir)
+        self.assertEqual(Path(command[command.index('--workpath') + 1]), staging_dir / 'work')
+        self.assertEqual(Path(command[command.index('--distpath') + 1]), DIST_DIR)
+        self.assertIn(f'{PROJECT_DIR / "dashboard.html"}{os.pathsep}.', command)
 
 
 class WorkflowTests(unittest.TestCase):

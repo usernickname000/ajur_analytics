@@ -1,83 +1,64 @@
-# build.py — сборка ajur_analytics в .exe
-# Запуск: python build.py
+"""Сборка AJUR Analytics в один exe через PyInstaller."""
 
+import os
 import subprocess
 import sys
-import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-APP_DIR = os.path.dirname(os.path.abspath(__file__))
+PROJECT_DIR = Path(__file__).resolve().parent
+DIST_DIR = PROJECT_DIR / 'dist'
+APP_NAME = 'AJUR Analytics'
+DATA_FILES = (
+    'external_income.json',
+    'verified_figures.json',
+    'client_aliases.json',
+    'icon.ico',
+    'dashboard.html',
+)
+HIDDEN_IMPORTS = (
+    'pandas', 'numpy', 'numpy.core._multiarray_umath',
+    'openpyxl', 'openpyxl.styles', 'openpyxl.styles.fills',
+    'openpyxl.chart', 'openpyxl.utils',
+    'paths', 'analytics', 'crm_data', 'external_income', 'excel_style',
+    'ui_theme', 'jsonio', 'client_aliases_editor', 'comparison', 'dashboard',
+    'verified_figures_editor', 'external_income_editor', 'dohody_import',
+    'dohody_import_dialog',
+)
 
-# Дополнительные файлы данных для включения в .exe. JSON — дефолты: при первом
-# запуске app.py копирует их рядом с exe, дальше правятся копии. config.json
-# (личные пути) в сборку не кладём. icon.ico — для иконки окна (iconbitmap).
-data_files = [
-    ("external_income.json", "."),
-    ("verified_figures.json", "."),
-    ("client_aliases.json", "."),
-    ("icon.ico", "."),
-    ("templates", "templates"),  # шаблон HTML-дашборда
-]
 
-add_data = []
-for src, dst in data_files:
-    full_src = os.path.join(APP_DIR, src)
-    if os.path.exists(full_src):
-        add_data.extend(["--add-data", f"{full_src};{dst}"])
-    else:
-        print(f"⚠ Файл не найден, не включён: {src}")
+def build_command(staging_dir: Path) -> list[str]:
+    """Направляет промежуточные файлы во временный каталог сборки."""
+    command = [
+        sys.executable, '-B', '-m', 'PyInstaller',
+        '--onefile', '--windowed', '--name', APP_NAME,
+        '--specpath', str(staging_dir),
+        '--workpath', str(staging_dir / 'work'),
+        '--distpath', str(DIST_DIR),
+        *(f'--hidden-import={name}' for name in HIDDEN_IMPORTS),
+    ]
+    icon_path = PROJECT_DIR / 'icon.ico'
+    if icon_path.is_file():
+        command.extend(['--icon', str(icon_path)])
+    for name in DATA_FILES:
+        source = PROJECT_DIR / name
+        if source.is_file():
+            command.extend(['--add-data', f'{source}{os.pathsep}.'])
+        else:
+            print(f'Файл не найден, не включён в сборку: {name}')
+    command.append(str(PROJECT_DIR / 'app.py'))
+    return command
 
-# Иконка
-icon_path = os.path.join(APP_DIR, "icon.ico")
-icon_args = ["--icon", icon_path] if os.path.exists(icon_path) else []
-if not icon_args:
-    print("⚠ icon.ico не найден — собираем без иконки")
 
-cmd = [
-    sys.executable, "-m", "PyInstaller",
-    "--onefile",
-    "--windowed",
-    "--name", "AJUR Analytics",
-    # pandas / numpy
-    "--hidden-import=pandas",
-    "--hidden-import=numpy",
-    "--hidden-import=numpy.core._multiarray_umath",
-    # openpyxl
-    "--hidden-import=openpyxl",
-    "--hidden-import=openpyxl.styles",
-    "--hidden-import=openpyxl.styles.fills",
-    "--hidden-import=openpyxl.chart",
-    "--hidden-import=openpyxl.utils",
-    # модули приложения
-    "--hidden-import=paths",
-    "--hidden-import=analytics",
-    "--hidden-import=crm_data",
-    "--hidden-import=external_income",
-    "--hidden-import=excel_style",
-    "--hidden-import=ui_theme",
-    "--hidden-import=jsonio",
-    "--hidden-import=client_aliases_editor",
-    "--hidden-import=comparison",
-    "--hidden-import=dashboard",
-    "--hidden-import=verified_figures_editor",
-    "--hidden-import=external_income_editor",
-    "--hidden-import=dohody_import",
-    "--hidden-import=dohody_import_dialog",
-    *icon_args,
-    *add_data,
-    "app.py",
-]
+def main() -> int:
+    """Собирает exe в dist и возвращает код завершения PyInstaller."""
+    print('Запускаю PyInstaller...', flush=True)
+    with TemporaryDirectory(prefix='ajur-build-') as directory:
+        result = subprocess.run(build_command(Path(directory)), cwd=PROJECT_DIR)
+    if result.returncode == 0:
+        print(f'Сборка готова: {DIST_DIR / (APP_NAME + ".exe")}')
+    return result.returncode
 
-print("Запускаю PyInstaller...")
-print("Команда:", " ".join(cmd))
-print()
 
-result = subprocess.run(cmd, cwd=APP_DIR)
-
-if result.returncode == 0:
-    exe_path = os.path.join(APP_DIR, "dist", "AJUR Analytics.exe")
-    print()
-    print("✅ Сборка успешна!")
-    print(f"   Файл: {exe_path}")
-else:
-    print()
-    print("❌ Ошибка сборки — смотри вывод выше")
+if __name__ == '__main__':
+    sys.exit(main())

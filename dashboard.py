@@ -16,8 +16,7 @@ from crm_data import (
 )
 
 # Шаблон рядом с модулем (в собранном exe — в папке распаковки, см. build.py)
-DASHBOARD_TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                  'templates', 'dashboard.html')
+DASHBOARD_TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dashboard.html')
 
 
 def _load_and_prepare(path: str) -> pd.DataFrame:
