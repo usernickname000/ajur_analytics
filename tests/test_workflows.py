@@ -11,6 +11,7 @@ from unittest.mock import patch
 from openpyxl import Workbook, load_workbook
 
 from analytics import run_analytics
+from app_info import APP_NAME, APP_VERSION, VERSION_PARTS
 from build import DIST_DIR, PROJECT_DIR, build_command
 from comparison import run_comparison
 from dashboard import generate_dashboard
@@ -83,6 +84,19 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(Path(command[command.index('--workpath') + 1]), staging_dir / 'work')
         self.assertEqual(Path(command[command.index('--distpath') + 1]), DIST_DIR)
         self.assertIn(f'{PROJECT_DIR / "dashboard.html"}{os.pathsep}.', command)
+
+    def test_build_uses_the_same_version_as_the_interface(self) -> None:
+        """Сборка берёт название и версию из общего источника."""
+        with TemporaryDirectory() as directory:
+            staging_dir = Path(directory)
+            command = build_command(staging_dir)
+            resource = Path(command[command.index('--version-file') + 1])
+            self.assertEqual(resource.parent, staging_dir)
+            contents = resource.read_text(encoding='utf-8')
+            self.assertIn(f"FileVersion', {APP_VERSION!r}", contents)
+            self.assertIn(f"ProductVersion', {APP_VERSION!r}", contents)
+            self.assertIn(f"ProductName', {APP_NAME!r}", contents)
+            self.assertIn(f"filevers={(*VERSION_PARTS, 0)}", contents)
 
 
 class WorkflowTests(unittest.TestCase):
@@ -163,6 +177,39 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(data['kpi']['orders'], 4)
         self.assertEqual([row['month'] for row in data['monthly']], ['12.2024', '01.2025', '02.2025'])
         self.assertNotIn('Клиент события', {row['name'] for row in data['top_clients']})
+
+    def test_former_manager_is_excluded_from_rankings_but_revenue_is_counted(self) -> None:
+        """Строка бывшего менеджера входит в выручку трёх отчётов."""
+        former = '[УВ] Борисенко Е.'
+        workbook = load_workbook(self.crm)
+        workbook.active['E2'] = former
+        workbook.save(self.crm)
+        workbook.close()
+
+        result, _, report = self.analyze('order')
+        self.assertEqual(result['crm_total'], 145)
+        workbook = load_workbook(report, read_only=True)
+        try:
+            names = [row[0] for row in workbook['03_Топ_менеджеров'].values]
+            self.assertNotIn(former, names)
+            self.assertIn('Иванов И.', names)
+        finally:
+            workbook.close()
+
+        comparison = self.directory / 'comparison.xlsx'
+        run_comparison(str(self.crm), str(self.crm), str(comparison), log=lambda _: None)
+        workbook = load_workbook(comparison, read_only=True)
+        try:
+            self.assertNotIn(former, [row[0] for row in workbook['02_Менеджеры'].values])
+            summary = {row[0]: row[1:3] for row in workbook['01_Сводка'].values}
+            self.assertEqual(summary['Выручка, тыс. руб.'], (160, 160))
+        finally:
+            workbook.close()
+
+        with patch('dashboard.webbrowser.open'):
+            data = read_dashboard(Path(generate_dashboard(str(self.crm), log=lambda _: None)))
+        self.assertEqual(data['kpi']['revenue'], 160)
+        self.assertNotIn(former, [row['name'] for row in data['top_managers']])
 
     def test_accounting_import_with_year_change(self) -> None:
         """Импорт сохраняет старый год и пишет только внешние статьи."""

@@ -11,10 +11,10 @@ from tkinter import messagebox, ttk
 import ui_theme as ui
 from crm_data import parse_money
 from jsonio import save_json_atomic
-from ui_theme import T, px
+from ui_theme import px
 
 
-class VerifiedFiguresEditor(ui.FluentDialog):
+class VerifiedFiguresEditor(ui.Dialog):
     """Верифицированные цифры бухгалтерии: общие итоги + программатик + прочие."""
 
     FIELDS = [
@@ -64,28 +64,27 @@ class VerifiedFiguresEditor(ui.FluentDialog):
         return True
 
     def _build_ui(self):
-        outer, body = ui.card(self.body)
-        outer.pack(fill='both', expand=True)
+        body = ttk.Frame(self.body)
+        body.pack(fill='both', expand=True)
         body.columnconfigure(0, weight=1)
 
-        ui.label(body, "Отчётный год", 'strong').grid(row=0, column=0, sticky='w', pady=(0, px(12)))
+        ttk.Label(body, text="Отчётный год", style='Strong.TLabel').grid(
+            row=0, column=0, sticky='w', pady=(0, px(12)))
         self.year_var.set(str(self.data.get('_год', 2025)))
         ttk.Entry(body, textvariable=self.year_var, width=8, justify='center').grid(
             row=0, column=1, sticky='e', pady=(0, px(12)))
 
         for i, (key, title, hint) in enumerate(self.FIELDS, start=1):
-            tk.Frame(body, bg=T['divider'], height=1).grid(row=i * 2 - 1, column=0, columnspan=2,
-                                                           sticky='ew', pady=px(4))
-            text = tk.Frame(body, bg=T['card'])
-            text.grid(row=i * 2, column=0, sticky='w', pady=px(4))
-            ui.label(text, title).pack(anchor='w')
-            ui.label(text, hint, 'caption', fg='text2').pack(anchor='w')
+            ttk.Label(body, text=title, style='Strong.TLabel').grid(row=i * 2 - 1, column=0, sticky='w')
+            ttk.Label(body, text=hint, wraplength=px(450)).grid(
+                row=i * 2, column=0, sticky='w', pady=(px(2), px(8)))
             var = tk.StringVar(value=self._fmt(self.data.get(key, 0)))
-            ttk.Entry(body, textvariable=var, width=18, justify='right').grid(row=i * 2, column=1, sticky='e')
+            ttk.Entry(body, textvariable=var, width=18, justify='right').grid(
+                row=i * 2 - 1, column=1, rowspan=2, sticky='e', padx=(px(6), 0))
             self.entries[key] = var
 
         self.add_button("Отмена", self.destroy)
-        self.add_button("Сохранить", self._save, kind="Accent")
+        self.add_button("Сохранить", self._save)
 
     def _parse(self, s):
         """Целое число рублей; None — если не распозналось (пусто = 0)."""

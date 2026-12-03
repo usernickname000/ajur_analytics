@@ -6,9 +6,10 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from app_info import APP_DESCRIPTION, APP_NAME, APP_VERSION, VERSION_PARTS
+
 PROJECT_DIR = Path(__file__).resolve().parent
 DIST_DIR = PROJECT_DIR / 'dist'
-APP_NAME = 'AJUR Analytics'
 DATA_FILES = (
     'external_income.json',
     'verified_figures.json',
@@ -27,6 +28,27 @@ HIDDEN_IMPORTS = (
 )
 
 
+def write_version_resource(staging_dir: Path) -> Path:
+    """Записывает сведения о выпуске для свойств файла в Windows."""
+    resource = staging_dir / 'version.txt'
+    windows_version = (*VERSION_PARTS, 0)
+    resource.write_text(
+        f"""VSVersionInfo(
+  ffi=FixedFileInfo(filevers={windows_version}, prodvers={windows_version},
+                    mask=0x3f, flags=0, OS=0x40004, fileType=1, subtype=0, date=(0, 0)),
+  kids=[StringFileInfo([StringTable('040904B0', [
+    StringStruct('FileDescription', {APP_DESCRIPTION!r}),
+    StringStruct('FileVersion', {APP_VERSION!r}),
+    StringStruct('OriginalFilename', {APP_NAME + '.exe'!r}),
+    StringStruct('ProductName', {APP_NAME!r}),
+    StringStruct('ProductVersion', {APP_VERSION!r}),
+  ])]), VarFileInfo([VarStruct('Translation', [0x0409, 1200])])],
+)""",
+        encoding='utf-8',
+    )
+    return resource
+
+
 def build_command(staging_dir: Path) -> list[str]:
     """Направляет промежуточные файлы во временный каталог сборки."""
     command = [
@@ -35,6 +57,7 @@ def build_command(staging_dir: Path) -> list[str]:
         '--specpath', str(staging_dir),
         '--workpath', str(staging_dir / 'work'),
         '--distpath', str(DIST_DIR),
+        '--version-file', str(write_version_resource(staging_dir)),
         *(f'--hidden-import={name}' for name in HIDDEN_IMPORTS),
     ]
     icon_path = PROJECT_DIR / 'icon.ico'

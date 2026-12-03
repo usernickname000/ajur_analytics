@@ -1,6 +1,6 @@
 # ============================================================
-# app.py — AJUR Analytics (Фонтанка.ру, коммерческий отдел)  v3.1
-# Окно в стиле Windows 11: тема — ui_theme.py
+# app.py — AJUR Analytics (Фонтанка.ру, коммерческий отдел)
+# Интерфейс на стандартных виджетах Tk/ttk
 # ============================================================
 
 import sys
@@ -13,35 +13,17 @@ import json
 import queue
 import threading
 import tkinter as tk
+from collections.abc import Callable
 from datetime import datetime
+from importlib import import_module
+from importlib.util import find_spec
 from tkinter import filedialog, messagebox, ttk
 
-import crm_data
 import ui_theme as ui
-from ui_theme import ICON, T, px
-from analytics import RECON_BAD_PCT, RECON_WARN_PCT, recon_verdict, run_analytics
+from app_info import APP_DESCRIPTION, APP_NAME, APP_VERSION
+from manager_roster import DEFAULT_MANAGERS, FORMER_MANAGERS
+from ui_theme import T, px
 from paths import app_dir, bundle_dir, data_path
-from comparison import run_comparison
-from dashboard import generate_dashboard
-
-try:
-    from external_income_editor import ExternalIncomeEditor
-except ImportError:
-    ExternalIncomeEditor = None
-try:
-    from verified_figures_editor import VerifiedFiguresEditor
-except ImportError:
-    VerifiedFiguresEditor = None
-try:
-    from client_aliases_editor import ClientAliasesEditor
-except ImportError:
-    ClientAliasesEditor = None
-try:
-    from dohody_import_dialog import DohodyImportDialog
-except ImportError:
-    DohodyImportDialog = None
-
-VERSION = "3.1"
 
 # Настройки и JSON лежат в app_dir(): из исходников — папка проекта, в
 # собранном .exe — рядом с .exe (не во временной папке распаковки, которая
@@ -53,16 +35,6 @@ ICON_PATH            = os.path.join(bundle_dir(), "icon.ico")
 EXTERNAL_INCOME_PATH = data_path("external_income.json")
 VERIFIED_PATH        = data_path("verified_figures.json")
 ALIASES_PATH         = data_path("client_aliases.json")
-
-# Анализ и редактор алиасов должны работать с одним и тем же файлом
-crm_data.set_aliases_path(ALIASES_PATH)
-
-DEFAULT_MANAGERS = [
-    "Петрова Э.", "Егорова И.", "Демахина Е.",
-    "Дубровская Т.", "Долгополова Н.", "Демидова Г.",
-    "Сосновик А.", "Киселёва Е.", "Лея К.",
-    "[УВ] Борисенко Е.", "Сорокина Т.", "Шевчук Е.", "Карпусь О.",
-]
 
 DEFAULT_VERIFIED = {
     "_описание": "Верифицированные годовые итоги из бухгалтерии.",
@@ -79,7 +51,9 @@ def load_config():
     try:
         if os.path.exists(CONFIG_PATH):
             with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-                return json.load(f)
+                settings = json.load(f)
+                if isinstance(settings, dict):
+                    return settings
     except Exception:
         pass
     return {}
@@ -93,83 +67,41 @@ def save_config(cfg):
         pass
 
 
-def _read_json(path):
+def _read_json(path: str) -> dict:
+    """Читает справочник для подписей в разделе «Данные»."""
     try:
         with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return None
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def _fmt_k(v):
     return f"{v:,.0f}".replace(",", " ")
 
 
-# ============================================================
-# TOAST — уведомление в правом нижнем углу
-# ============================================================
-class Toast(tk.Toplevel):
-    def __init__(self, parent, message, kind="ok", action_text=None, action_cmd=None, duration=4000):
-        super().__init__(parent)
-        self.overrideredirect(True)
-        self.attributes("-topmost", True)
-        self.attributes("-alpha", 0.0)
-        self.configure(bg=T["stroke"])
-
-        inner = tk.Frame(self, bg=T["card"])
-        inner.pack(fill="both", expand=True, padx=1, pady=1)
-        row = tk.Frame(inner, bg=T["card"])
-        row.pack(fill="x", padx=px(16), pady=(px(14), px(14) if not action_text else px(6)))
-        ui.label(row, ICON.get(kind, ICON["info"]), "icon_sm", fg=kind).pack(side="left", anchor="n", pady=px(2))
-        ui.label(row, message, justify="left", wraplength=px(280)).pack(side="left", padx=(px(12), 0))
-        close = ui.label(row, ICON["close"], "icon_sm", fg="text2", cursor="hand2")
-        close.pack(side="right", anchor="n", padx=(px(12), 0), pady=px(2))
-        close.bind("<Button-1>", lambda e: self._dismiss())
-
-        if action_text and action_cmd:
-            ui.button(inner, action_text, lambda: (action_cmd(), self._dismiss())).pack(
-                anchor="w", padx=(px(44), 0), pady=(0, px(14)))
-
-        self.update_idletasks()
-        w, h = self.winfo_reqwidth(), self.winfo_reqheight()
-        self._x = self.winfo_screenwidth() - w - px(20)
-        self._y = self.winfo_screenheight() - h - px(60)
-        self.geometry(f"{w}x{h}+{self._x}+{self._y}")
-        ui.style_window(self, caption=False)
-        self._duration = duration
-        self._alpha = 0.0
-        self._fade(+1)
-
-    def _fade(self, direction):
-        self._alpha = min(max(self._alpha + 0.12 * direction, 0.0), 1.0)
-        try:
-            self.attributes("-alpha", self._alpha)
-        except tk.TclError:
-            return
-        if direction > 0 and self._alpha < 1:
-            self.after(16, self._fade, +1)
-        elif direction > 0:
-            self.after(self._duration, self._fade, -1)
-        elif self._alpha > 0:
-            self.after(16, self._fade, -1)
-        else:
-            self.destroy()
-
-    def _dismiss(self):
-        self._duration = 0
-        self._fade(-1)
+def _data_captions() -> dict[str, str]:
+    """Готовит подписи по текущему содержимому справочников."""
+    captions = {"import": "Обновить внешние доходы из мастер-файла бухгалтерии"}
+    verified = _read_json(VERIFIED_PATH)
+    if verified:
+        total = verified.get('total_with_prog', 0)
+        formatted = f"{_fmt_k(total)} ₽" if isinstance(total, (int, float)) else "—"
+        captions["verified"] = (f"Годовые итоги · {verified.get('_год', '—')} · "
+                                f"всего с программатиком {formatted}")
+    external = _read_json(EXTERNAL_INCOME_PATH)
+    if external:
+        count = sum(1 for key, value in external.items() if not key.startswith('_') and isinstance(value, dict))
+        captions["external"] = f"Помесячно · {external.get('_год', '—')} · статей: {count}"
+    groups = _read_json(ALIASES_PATH).get('groups')
+    captions["aliases"] = (f"Групп: {len(groups)} — объединение написаний клиентов"
+                           if isinstance(groups, list) else "Объединение написаний клиентов")
+    return captions
 
 
-# ============================================================
-# ГЛАВНОЕ ОКНО
-# ============================================================
 class App(tk.Tk):
-    NAV_ITEMS = [
-        ("analysis", ICON["analysis"], "Анализ"),
-        ("compare",  ICON["compare"],  "Сравнение"),
-        ("plan",     ICON["plan"],     "Планы"),
-    ]
-    NAV_BOTTOM = [("data", ICON["data"], "Данные")]
+    TABS = (("analysis", "Анализ"), ("compare", "Сравнение"), ("plan", "Планы"), ("data", "Данные"))
 
     # Шаги прогресса анализа: ключевое слово из лога → номер шага
     STEPS = {
@@ -182,9 +114,9 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         ui.init(self)
-        self.title("AJUR Analytics")
-        self.geometry(f"{px(1100)}x{px(740)}")
-        self.minsize(px(940), px(640))
+        self.title(APP_NAME)
+        self.geometry(f"{px(900)}x{px(560)}")
+        self.minsize(px(700), px(480))
         if os.path.exists(ICON_PATH):
             try:
                 self.iconbitmap(default=ICON_PATH)
@@ -193,22 +125,26 @@ class App(tk.Tk):
 
         self._cfg = load_config()
         self._date_by = tk.StringVar(value=self._cfg.get("date_by", "order"))
-        self._pages, self._nav = {}, {}
-        self._active = None
-        self._plan_vars = {}
+        self._plans: dict[str, str] = {}
+        self._selected_manager: str | None = None
+        self._plan_job: str | None = None
         self._tasks = 0
-        self._log_count = 0
+        self._data_refresh_pending = False
+        self._data_refresh_running = False
+        self._log_messages: list[tuple[str, str, str]] = []
+        self._log_box: tk.Text | None = None
         self._last_folder = None
-        self._scroll_canvases = set()
         self._ui_queue = queue.Queue()
 
+        self._build_help_menu()
         self._build()
         self._drain_ui_queue()
-        self._show_page("analysis")
-        ui.style_window(self)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def _on_close(self):
+        if self._plan_job is not None:
+            self.after_cancel(self._plan_job)
+            self._save_plans()
         self._cfg["date_by"] = self._date_by.get()
         save_config(self._cfg)
         self.destroy()
@@ -222,195 +158,170 @@ class App(tk.Tk):
         else:
             self._ui_queue.put((fn, args))
 
-    def _drain_ui_queue(self):
-        try:
-            while True:
+    def _drain_ui_queue(self) -> None:
+        """Передаёт управление Tk между порциями фоновых событий."""
+        for _ in range(20):
+            try:
                 fn, args = self._ui_queue.get_nowait()
+            except queue.Empty:
+                self.after(50, self._drain_ui_queue)
+                return
+            try:
                 fn(*args)
-        except queue.Empty:
-            pass
-        self.after(50, self._drain_ui_queue)
+            except Exception as error:
+                self.report_callback_exception(type(error), error, error.__traceback__)
+        self.after(10, self._drain_ui_queue)
 
-    def _toast(self, message, kind="ok", action_text=None, action_cmd=None, duration=4000):
-        try:
-            Toast(self, message, kind, action_text, action_cmd, duration)
-        except Exception:
-            pass
+    def _build_help_menu(self) -> None:
+        """Добавляет стандартное меню справки и клавишу F1."""
+        menu = tk.Menu(self)
+        help_menu = tk.Menu(menu, tearoff=False)
+        help_menu.add_command(label="Быстрый старт", accelerator="F1", command=self._show_quick_start)
+        help_menu.add_command(label="О программе", command=self._show_about)
+        menu.add_cascade(label="Справка", menu=help_menu, underline=0)
+        self.configure(menu=menu)
+        self.bind("<F1>", self._show_quick_start)
 
-    # ============================================================
-    # КАРКАС: сайдбар | рабочая область (прогресс, страница, журнал)
-    # ============================================================
-    def _build(self):
-        side = tk.Frame(self, bg=T["bg"], width=px(220))
-        side.pack(side="left", fill="y")
-        side.pack_propagate(False)
+    def _show_quick_start(self, _event: tk.Event | None = None) -> None:
+        """Показывает короткие инструкции для основных действий."""
+        if self.grab_current() is not None:
+            return
+        dialog = ui.Dialog(self, "Быстрый старт", size=(520, 390), minsize=(520, 390))
+        steps = (
+            ("Анализ", "Выберите выгрузку CRM «Заказы за период» в формате .xlsx и папку отчёта. "
+             "Нажмите «Запустить анализ» для Excel или «Открыть дашборд» для просмотра в браузере."),
+            ("Сравнение", "Выберите выгрузки за два периода и папку отчёта. Нажмите «Сравнить»."),
+            ("Планы", "Выберите менеджера и введите план в тысячах рублей под таблицей. "
+             "Значение сохранится автоматически."),
+            ("Данные", "Здесь можно обновить справочники или импортировать файл «Доходы ГГГГ.xlsx»."),
+        )
+        for title, description in steps:
+            ttk.Label(dialog.body, text=title, style="Strong.TLabel").pack(anchor="w")
+            ttk.Label(dialog.body, text=description, wraplength=px(480), justify="left").pack(
+                anchor="w", pady=(px(2), px(8)))
+        ttk.Label(dialog.body, text="Сообщения о работе и ошибках доступны в журнале внизу окна.",
+                  wraplength=px(480), justify="left").pack(anchor="w")
+        dialog.add_button("Закрыть", dialog.destroy)
+        dialog.show_modal(self)
 
-        brand = tk.Frame(side, bg=T["bg"])
-        brand.pack(fill="x", padx=px(20), pady=(px(22), px(18)))
-        ui.label(brand, "AJUR Analytics", "subtitle", fg="brand", bg="bg").pack(anchor="w")
-        ui.label(brand, "Фонтанка.ру", "caption", fg="text2", bg="bg").pack(anchor="w")
+    def _show_about(self) -> None:
+        """Показывает назначение программы и версию установленной сборки."""
+        if self.grab_current() is not None:
+            return
+        dialog = ui.Dialog(self, "О программе", size=(430, 200), minsize=(430, 200))
+        ttk.Label(dialog.body, text=APP_NAME, style="Strong.TLabel").pack(anchor="w")
+        ttk.Label(dialog.body, text=f"Версия {APP_VERSION}").pack(anchor="w", pady=(px(4), px(12)))
+        ttk.Label(dialog.body, text=f"{APP_DESCRIPTION} для коммерческого отдела Фонтанки.",
+                  wraplength=px(390), justify="left").pack(anchor="w")
 
-        for page_id, icon, text in self.NAV_ITEMS:
-            self._nav[page_id] = self._nav_item(side, page_id, icon, text)
-        ui.label(side, f"Версия {VERSION}", "caption", fg="text3", bg="bg").pack(
-            side="bottom", anchor="w", padx=px(20), pady=(0, px(14)))
-        for page_id, icon, text in self.NAV_BOTTOM:
-            self._nav[page_id] = self._nav_item(side, page_id, icon, text, bottom=True)
+        def copy_version() -> None:
+            """Копирует название и версию для сообщения о проблеме."""
+            self.clipboard_clear()
+            self.clipboard_append(f"{APP_NAME} {APP_VERSION}")
+            dialog.hint.configure(text="Скопировано")
 
-        work = tk.Frame(self, bg=T["bg"])
-        work.pack(side="left", fill="both", expand=True)
+        dialog.add_button("Закрыть", dialog.destroy)
+        dialog.add_button("Скопировать версию", copy_version)
+        dialog.show_modal(self)
 
-        # Тонкий прогресс над страницей — виден только во время работы
-        self._progress_holder = tk.Frame(work, bg=T["bg"], height=px(3))
-        self._progress_holder.pack(fill="x")
-        self._progress_holder.pack_propagate(False)
-        self._progress = ttk.Progressbar(self._progress_holder, style="Thin.Horizontal.TProgressbar",
-                                         mode="determinate", maximum=100)
-
-        self._build_log(work)
-        self._page_area = tk.Frame(work, bg=T["bg"])
-        self._page_area.pack(fill="both", expand=True)
-
-        for page_id, _, _ in self.NAV_ITEMS + self.NAV_BOTTOM:
-            self._pages[page_id] = tk.Frame(self._page_area, bg=T["bg"])
+    def _build(self) -> None:
+        """Создаёт вкладки, строку состояния и сворачиваемый журнал."""
+        self._notebook = ttk.Notebook(self)
+        self._pages = {key: ttk.Frame(self._notebook, padding=px(12)) for key, _ in self.TABS}
+        for key, title in self.TABS:
+            self._notebook.add(self._pages[key], text=title)
         self._build_page_analysis()
         self._build_page_compare()
         self._build_page_plan()
         self._build_page_data()
+        self._notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
+        self._notebook.enable_traversal()
 
-    def _nav_item(self, parent, page_id, icon, text, bottom=False):
-        row = tk.Frame(parent, bg=T["bg"], cursor="hand2", height=px(38))
-        row.pack(fill="x", padx=px(8), pady=px(1), side="bottom" if bottom else "top")
-        row.pack_propagate(False)
-        pill = tk.Frame(row, bg=T["bg"], width=px(3))
-        pill.pack(side="left", fill="y", pady=px(10))
-        ic = ui.label(row, icon, "icon", fg="text", bg="bg")
-        ic.pack(side="left", padx=(px(12), px(12)))
-        tx = ui.label(row, text, "body", fg="text", bg="bg")
-        tx.pack(side="left")
-        item = {"row": row, "pill": pill, "icon": ic, "text": tx}
+        self._log_panel = ttk.Frame(self, padding=(px(10), 0))
+        footer = ttk.Frame(self, padding=px(10))
+        footer.pack(fill="x", side="bottom")
+        self._notebook.pack(fill="both", expand=True, padx=px(10), pady=(px(10), 0))
+        self._log_button = ttk.Button(footer, text="Журнал", command=self._toggle_log)
+        self._log_button.pack(side="left")
+        self._status = ttk.Label(footer, width=1, anchor="w")
+        self._status.pack(side="left", fill="x", expand=True, padx=px(10))
+        self._open_folder_btn = ttk.Button(footer, text="Открыть папку", command=self._open_last_folder,
+                                           state="disabled")
+        self._open_folder_btn.pack(side="right")
+        self._progress = ttk.Progressbar(footer, length=px(85), mode="determinate", maximum=100)
 
-        def paint(bg):
-            for w in (row, ic, tx):
-                w.configure(bg=bg)
-            pill.configure(bg=T["brand"] if self._active == page_id else bg)
-
-        item["paint"] = paint
-        for w in (row, ic, tx):
-            w.bind("<Button-1>", lambda e: self._show_page(page_id))
-            w.bind("<Enter>", lambda e: self._active != page_id and paint("#EAEAEA"))
-            w.bind("<Leave>", lambda e: self._active != page_id and paint(T["bg"]))
-        return item
-
-    def _show_page(self, page_id):
-        self._active = page_id
-        for pid, item in self._nav.items():
-            item["paint"](T["subtle_press"] if pid == page_id else T["bg"])
-            item["text"].configure(font=ui.FONTS["strong"] if pid == page_id else ui.FONTS["body"])
-        for pid, page in self._pages.items():
-            if pid == page_id:
-                page.pack(fill="both", expand=True)
-            else:
-                page.pack_forget()
-        if page_id == "data":
+    def _on_tab_changed(self, _event: tk.Event) -> None:
+        """Обновляет подписи при открытии вкладки «Данные»."""
+        if self._notebook.select() == str(self._pages["data"]):
             self._refresh_data_page()
 
-    # ── Общие элементы страниц ───────────────────────────────
-    def _page_header(self, page, title, subtitle):
-        hdr = tk.Frame(page, bg=T["bg"])
-        hdr.pack(fill="x", padx=px(32), pady=(px(26), px(16)))
-        left = tk.Frame(hdr, bg=T["bg"])
-        left.pack(side="left", fill="x", expand=True)
-        ui.label(left, title, "title", bg="bg").pack(anchor="w")
-        ui.label(left, subtitle, "caption", fg="text2", bg="bg").pack(anchor="w", pady=(px(2), 0))
-        actions = tk.Frame(hdr, bg=T["bg"])
-        actions.pack(side="right", anchor="s")
-        return actions
-
-    def _section(self, page, title=None):
-        outer, body = ui.card(page, title)
-        outer.pack(fill="x", padx=px(32), pady=(0, px(12)))
-        return body
-
-    def _path_row(self, parent, row, caption, var, command):
-        ui.label(parent, caption, "body", fg="text2").grid(row=row, column=0, sticky="w",
-                                                            padx=(0, px(16)), pady=px(4))
-        ttk.Entry(parent, textvariable=var, state="readonly").grid(row=row, column=1, sticky="ew", pady=px(4))
-        ui.button(parent, "Обзор…", command).grid(row=row, column=2, padx=(px(8), 0), pady=px(4))
+    def _path_row(self, parent: ttk.Frame, row: int, caption: str, var: tk.StringVar,
+                  command: Callable[[], None]) -> None:
+        """Добавляет поле выбора файла или папки."""
+        ttk.Label(parent, text=caption).grid(row=row, column=0, sticky="w", padx=(0, px(12)))
+        ttk.Entry(parent, textvariable=var, state="readonly").grid(row=row, column=1, sticky="ew", pady=px(3))
+        ttk.Button(parent, text="Обзор…", command=command).grid(row=row, column=2, padx=(px(6), 0))
         parent.columnconfigure(1, weight=1)
 
-    def _bind_mousewheel(self, canvas):
-        # Одна глобальная привязка; прокручиваем тот холст, над которым курсор.
-        # Редакторы регистрируют свои холсты здесь же (см. external_income_editor).
-        self._scroll_canvases.add(canvas)
-        if getattr(self, "_wheel_bound", False):
-            return
-        self._wheel_bound = True
-
-        def _scroll(e):
-            w = self.winfo_containing(e.x_root, e.y_root)
-            while w is not None and w not in self._scroll_canvases:
-                w = getattr(w, "master", None)
-            if w is not None:
-                w.yview_scroll(int(-1 * (e.delta / 120)), "units")
-        self.bind_all("<MouseWheel>", _scroll)
-
-    # ============================================================
-    # ЖУРНАЛ — один на все страницы, по умолчанию свёрнут
-    # ============================================================
-    def _build_log(self, parent):
-        wrap = tk.Frame(parent, bg=T["bg"])
-        wrap.pack(fill="x", side="bottom", padx=px(32), pady=(px(4), px(18)))
-        self._log_exp = ui.Expander(wrap, "Журнал")
-        self._log_exp.pack(fill="x")
-        self._status = ui.label(self._log_exp.header, "", "caption", fg="text3", bg="bg")
-        self._status.pack(side="left", padx=(px(16), 0))
-        self._open_folder_btn = ui.button(self._log_exp.header, "Открыть папку", self._open_last_folder,
-                                          kind="Subtle", on="bg", icon=ICON["folder"])
-
-        holder, body = ui.card(self._log_exp.body, pad=8)
-        holder.pack(fill="x")
-        self._log_box = tk.Text(
-            body, font=ui.FONTS["mono"], height=9, state="disabled", relief="flat", bd=0,
-            bg=T["card"], fg=T["text"], selectbackground=T["brand"], padx=px(4), pady=px(2), wrap="word")
-        sb = ttk.Scrollbar(body, orient="vertical", command=self._log_box.yview,
-                           style="Thin.Vertical.TScrollbar")
-        self._log_box.configure(yscrollcommand=sb.set)
-        sb.pack(side="right", fill="y")
-        self._log_box.pack(side="left", fill="both", expand=True)
-        for tag, color in (("ok", T["ok"]), ("err", T["err"]), ("warn", T["warn"]), ("ts", T["text3"])):
-            self._log_box.tag_config(tag, foreground=color)
-
-    def _log(self, msg):
-        # Логи приходят из рабочих потоков, а Tk-виджеты можно трогать только
-        # из главного — перекладываем вызов в очередь событий Tk.
-        if threading.current_thread() is not threading.main_thread():
-            self._ui(self._log, msg)
-            return
-        tag = ("ok" if "✅" in msg or "Готово" in msg else
-               "err" if "❌" in msg or "ОШИБКА" in msg else
-               "warn" if "⚠" in msg else None)
-        box = self._log_box
-        box.configure(state="normal")
-        box.insert("end", datetime.now().strftime("%H:%M:%S  "), "ts")
-        box.insert("end", msg + "\n", tag or ())
-        box.see("end")
+    def _build_log(self) -> None:
+        """Создаёт текстовый журнал при первом открытии."""
+        box = self._log_box = tk.Text(self._log_panel, height=7, font="TkFixedFont", wrap="word")
+        scrollbar = ttk.Scrollbar(self._log_panel, orient="vertical", command=box.yview)
+        box.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        box.pack(side="left", fill="both", expand=True)
+        for tag in ("ok", "err", "warn"):
+            box.tag_configure(tag, foreground=T[tag])
+        box.tag_configure("ts", foreground=T["text2"])
+        for timestamp, message, tag in self._log_messages:
+            box.insert("end", timestamp, "ts", message + "\n", tag)
+        self._log_messages.clear()
         box.configure(state="disabled")
-        self._log_count += 1
-        self._log_exp.set_title(f"Журнал ({self._log_count})")
-        self._status.configure(text=msg[:90])
-        if tag in ("err", "warn"):
-            self._log_exp.toggle(True)  # замечания не должны прятаться
 
-    def _open_last_folder(self):
+    def _toggle_log(self) -> None:
+        """Показывает или скрывает журнал под вкладками."""
+        if self._log_panel.winfo_manager():
+            self._log_panel.pack_forget()
+            self._log_button.configure(text="Журнал")
+        else:
+            if self._log_box is None:
+                self._build_log()
+            self._log_panel.pack(side="bottom", fill="x", pady=(px(6), 0), before=self._notebook)
+            self._log_box.see("end")
+            self._log_button.configure(text="Скрыть журнал")
+
+    def _log(self, message: str) -> None:
+        """Записывает сообщение и показывает последнее состояние операции."""
+        if threading.current_thread() is not threading.main_thread():
+            self._ui(self._log, message)
+            return
+        tag = ("ok" if "✅" in message or "Готово" in message else
+               "err" if "❌" in message or "ОШИБКА" in message else
+               "warn" if "⚠" in message else "")
+        timestamp = datetime.now().strftime("%H:%M:%S  ")
+        box = self._log_box
+        if box is None:
+            self._log_messages.append((timestamp, message, tag))
+        else:
+            box.configure(state="normal")
+            box.insert("end", timestamp, "ts", message + "\n", tag)
+            box.configure(state="disabled")
+            if self._log_panel.winfo_manager():
+                box.see("end")
+        self._status.configure(text=message, style=f"{tag}.TLabel" if tag else "TLabel")
+        if tag in ("err", "warn") and not self._log_panel.winfo_manager():
+            self._toggle_log()
+
+    def _open_last_folder(self) -> None:
+        """Открывает папку с последним результатом."""
         if self._last_folder and os.path.isdir(self._last_folder):
             os.startfile(self._last_folder)
 
-    def _report_ready(self, path, title):
+    def _report_ready(self, path: str, title: str) -> None:
+        """Сообщает о результате в строке состояния и журнале."""
         self._last_folder = os.path.dirname(path)
-        self._open_folder_btn.pack(side="right")
-        self._toast(f"{title}: {os.path.basename(path)}", "ok", "Открыть папку",
-                    self._open_last_folder, duration=6000)
+        self._open_folder_btn.state(["!disabled"])
+        self._log(f"✅ {title}: {os.path.basename(path)}")
 
     # ============================================================
     # ФОНОВЫЕ ЗАДАЧИ: прогресс + блокировка кнопки + обработка ошибок
@@ -419,20 +330,15 @@ class App(tk.Tk):
         idle_text = button.cget("text")
         button.configure(state="disabled", text=busy_text)
         self._tasks += 1
-        if self._tasks == 1:
-            self._progress.pack(fill="both", expand=True)
-        if determinate:  # анализ — проценты по шагам; остальное — «бегущая» полоса
-            self._progress.stop()
-            self._progress.configure(mode="determinate", value=0)
-        elif self._tasks == 1:
-            self._progress.configure(mode="indeterminate")
-            self._progress.start(12)
+        if determinate:
+            self._progress.configure(value=0)
+            self._progress.pack(side="right", padx=px(6))
+        self._status.configure(text=busy_text, style="TLabel")
 
         def finish():
             button.configure(state="normal", text=idle_text)
             self._tasks = max(0, self._tasks - 1)
-            if not self._tasks:
-                self._progress.stop()
+            if determinate:
                 self._progress.pack_forget()
 
         def run():
@@ -449,66 +355,64 @@ class App(tk.Tk):
         threading.Thread(target=run, daemon=True).start()
 
     def _set_progress(self, value):
-        if self._progress.cget("mode") == "determinate":
-            self._progress.configure(value=value)
+        self._progress.configure(value=value)
 
     # ============================================================
     # СТРАНИЦА: АНАЛИЗ
     # ============================================================
-    def _build_page_analysis(self):
-        p = self._pages["analysis"]
-        actions = self._page_header(p, "Анализ заказов", "Выгрузка CRM → отчёт Excel и HTML-дашборд")
-        self.run_btn = ui.button(actions, "Запустить анализ", self._start_analysis,
-                                 kind="Accent", on="bg", icon=ICON["play"])
-        self.run_btn.pack(side="right")
-        self.dash_btn = ui.button(actions, "Открыть дашборд", self._start_dashboard,
-                                  on="bg", icon=ICON["globe"])
-        self.dash_btn.pack(side="right", padx=(0, px(8)))
-
-        src = self._section(p, "Источник")
-        grid = tk.Frame(src, bg=T["card"])
-        grid.pack(fill="x")
+    def _build_page_analysis(self) -> None:
+        """Размещает выбор выгрузки, режим сверки и действия анализа."""
+        page = self._pages["analysis"]
+        source = ttk.LabelFrame(page, text="Выгрузка CRM", padding=px(8))
+        source.pack(fill="x")
         self.input_var = tk.StringVar(value=self._cfg.get("last_input", ""))
         self.output_dir_var = tk.StringVar(value=self._cfg.get("last_output_dir", ""))
-        self._path_row(grid, 0, "Файл CRM", self.input_var, self._browse_input)
-        self._path_row(grid, 1, "Папка отчёта", self.output_dir_var, self._browse_output)
-        ui.label(grid, "База итога для сверки", "body", fg="text2").grid(row=2, column=0, sticky="w",
-                                                                   pady=(px(10), 0))
-        radios = tk.Frame(grid, bg=T["card"])
-        radios.grid(row=2, column=1, columnspan=2, sticky="w", pady=(px(10), 0))
-        for val, text in (("order", "дате заказа"), ("payment", "дате оплаты")):
-            ttk.Radiobutton(radios, text=text, variable=self._date_by, value=val).pack(
-                side="left", padx=(0, px(20)))
+        self._path_row(source, 0, "Файл CRM", self.input_var, self._browse_input)
+        self._path_row(source, 1, "Папка отчёта", self.output_dir_var, self._browse_output)
 
-        # Результат: сверка и KPI — появляются после первого запуска
-        self._result = tk.Frame(p, bg=T["bg"])
-        self._recon_bar = ui.InfoBar(self._result)
-        self._recon_bar.pack(fill="x", pady=(0, px(12)))
-        kpis = tk.Frame(self._result, bg=T["bg"])
-        kpis.pack(fill="x")
+        reconciliation = ttk.Frame(page)
+        reconciliation.pack(fill="x", pady=px(10))
+        ttk.Label(reconciliation, text="База итога для сверки").pack(side="left", padx=(0, px(12)))
+        for value, text in (("order", "Дата заказа"), ("payment", "Дата оплаты")):
+            ttk.Radiobutton(reconciliation, text=text, variable=self._date_by, value=value).pack(
+                side="left", padx=(0, px(10)))
+
+        actions = ttk.Frame(page)
+        actions.pack(fill="x")
+        self.run_btn = ttk.Button(actions, text="Запустить анализ", command=self._start_analysis)
+        self.run_btn.pack(side="left")
+        self.dash_btn = ttk.Button(actions, text="Открыть дашборд", command=self._start_dashboard)
+        self.dash_btn.pack(side="left", padx=px(8))
+        self._build_result(page)
+
+    def _build_result(self, page: ttk.Frame) -> None:
+        """Создаёт компактную сводку результатов анализа."""
+        self._result = ttk.LabelFrame(page, text="Итоги анализа", padding=px(8))
+        self._recon_bar = ttk.Label(self._result, wraplength=px(625))
+        self._recon_bar.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, px(5)))
         self._kpi = {}
-        for i, (key, caption) in enumerate((("crm", "CRM, периметр, тыс. ₽"), ("external", "Внешние, тыс. ₽"),
-                                            ("grand", "Сопоставимо с бухгалтерией, тыс. ₽"), ("dev", "Отклонение от бухгалтерии"))):
-            outer, body = ui.card(kpis, pad=14)
-            outer.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else px(6), 0))
-            kpis.columnconfigure(i, weight=1, uniform="kpi")
-            ui.label(body, caption, "caption", fg="text2").pack(anchor="w")
-            value = ui.label(body, "—", "kpi")
-            value.pack(anchor="w", pady=(px(2), 0))
+        labels = (("crm", "Выручка CRM в периметре, тыс. ₽"), ("external", "Внешние доходы, тыс. ₽"),
+                  ("grand", "Сопоставимо с бухгалтерией, тыс. ₽"), ("dev", "Отклонение от бухгалтерии"))
+        for row, (key, caption) in enumerate(labels, start=1):
+            ttk.Label(self._result, text=caption).grid(row=row, column=0, sticky="w", padx=(0, px(12)))
+            value = ttk.Label(self._result, text="—", style="Strong.TLabel")
+            value.grid(row=row, column=1, sticky="e")
             self._kpi[key] = value
 
     def _show_result(self, result):
+        from analytics import RECON_BAD_PCT, RECON_WARN_PCT, recon_verdict
+
         pct = result.get("deviation_pct")
         grand = result.get("grand_total", 0)
         verified = result.get("verified_total", 0)
         by = "по дате оплаты" if result.get("date_by") == "payment" else "по дате заказа"
 
         if pct is None or verified <= 0:
-            self._recon_bar.set("info", f"Сопоставимо с бухгалтерией: {_fmt_k(grand)} тыс. ₽. "
+            self._recon_bar.configure(style="info.TLabel", text=f"Сопоставимо с бухгалтерией: {_fmt_k(grand)} тыс. ₽. "
                                         "Сверка с бухгалтерией не применима — подробности в журнале.")
         else:
             kind = "ok" if abs(pct) < RECON_WARN_PCT else "warn" if abs(pct) < RECON_BAD_PCT else "err"
-            self._recon_bar.set(kind, f"Сверка {by}: сопоставимо с бухгалтерией {_fmt_k(grand)} тыс. ₽ · "
+            self._recon_bar.configure(style=f"{kind}.TLabel", text=f"Сверка {by}: сопоставимо с бухгалтерией {_fmt_k(grand)} тыс. ₽ · "
                                       f"бухгалтерия {_fmt_k(verified)} тыс. ₽ · "
                                       f"{pct:+.2f}% — {recon_verdict(pct)}")
 
@@ -516,12 +420,12 @@ class App(tk.Tk):
         self._kpi["external"].configure(text=_fmt_k(result.get("full_external_total", 0)))
         self._kpi["grand"].configure(text=_fmt_k(grand))
         if pct is None:
-            self._kpi["dev"].configure(text="—", fg=T["text3"])
+            self._kpi["dev"].configure(text="—", foreground=T["text2"])
         else:
             color = T["ok"] if abs(pct) < RECON_WARN_PCT else T["warn"] if abs(pct) < RECON_BAD_PCT else T["err"]
-            self._kpi["dev"].configure(text=f"{pct:+.2f}%", fg=color)
-        if not self._result.winfo_ismapped():
-            self._result.pack(fill="x", padx=px(32))
+            self._kpi["dev"].configure(text=f"{pct:+.2f}%", foreground=color)
+        if not self._result.winfo_manager():
+            self._result.pack(fill="x", pady=(px(10), 0))
 
     def _browse_input(self):
         path = filedialog.askopenfilename(filetypes=[("Excel", "*.xlsx *.xls")])
@@ -565,6 +469,8 @@ class App(tk.Tk):
 
         def work():
             log(f"Файл: {os.path.basename(inp)}")
+            from analytics import run_analytics
+
             result = run_analytics(inp, out_path, log=log, manager_plan=plan, date_by=date_by,
                                    verified_path=VERIFIED_PATH, external_path=EXTERNAL_INCOME_PATH)
             self._ui(self._show_result, result)
@@ -579,6 +485,8 @@ class App(tk.Tk):
             return
 
         def work():
+            from dashboard import generate_dashboard
+
             path = generate_dashboard(inp, log=self._log)
             self._ui(self._report_ready, path, "Дашборд открыт")
 
@@ -587,13 +495,9 @@ class App(tk.Tk):
     # ============================================================
     # СТРАНИЦА: СРАВНЕНИЕ
     # ============================================================
-    def _build_page_compare(self):
-        p = self._pages["compare"]
-        actions = self._page_header(p, "Сравнение периодов", "Две выгрузки CRM: менеджеры, клиенты, движение клиентов")
-        self.cmp_run_btn = ui.button(actions, "Сравнить", self._start_comparison,
-                                     kind="Accent", on="bg", icon=ICON["compare"])
-        self.cmp_run_btn.pack(side="right")
-
+    def _build_page_compare(self) -> None:
+        """Размещает параметры двух сравниваемых периодов."""
+        page = self._pages["compare"]
         self.cmp_path_a, self.cmp_path_b = tk.StringVar(), tk.StringVar()
         self.cmp_label_a = tk.StringVar(value="Период А")
         self.cmp_label_b = tk.StringVar(value="Период Б")
@@ -601,17 +505,17 @@ class App(tk.Tk):
 
         for title, path_var, label_var in (("Период А", self.cmp_path_a, self.cmp_label_a),
                                            ("Период Б", self.cmp_path_b, self.cmp_label_b)):
-            body = self._section(p, title)
-            grid = tk.Frame(body, bg=T["card"])
-            grid.pack(fill="x")
-            self._path_row(grid, 0, "Файл CRM", path_var, lambda v=path_var: self._browse_cmp(v))
-            ui.label(grid, "Метка в отчёте", "body", fg="text2").grid(row=1, column=0, sticky="w", pady=px(4))
-            ttk.Entry(grid, textvariable=label_var, width=24).grid(row=1, column=1, sticky="w", pady=px(4))
+            group = ttk.LabelFrame(page, text=title, padding=px(8))
+            group.pack(fill="x", pady=(0, px(6)))
+            self._path_row(group, 0, "Файл CRM", path_var, lambda v=path_var: self._browse_cmp(v))
+            ttk.Label(group, text="Подпись").grid(row=1, column=0, sticky="w")
+            ttk.Entry(group, textvariable=label_var).grid(row=1, column=1, sticky="ew", pady=px(3))
 
-        body = self._section(p)
-        grid = tk.Frame(body, bg=T["card"])
-        grid.pack(fill="x")
-        self._path_row(grid, 0, "Папка отчёта", self.cmp_output_dir, self._browse_cmp_output)
+        output = ttk.Frame(page)
+        output.pack(fill="x", pady=(px(4), px(6)))
+        self._path_row(output, 0, "Папка отчёта", self.cmp_output_dir, self._browse_cmp_output)
+        self.cmp_run_btn = ttk.Button(page, text="Сравнить", command=self._start_comparison)
+        self.cmp_run_btn.pack(anchor="w")
 
     def _browse_cmp(self, var):
         path = filedialog.askopenfilename(filetypes=[("Excel", "*.xlsx *.xls")])
@@ -638,6 +542,8 @@ class App(tk.Tk):
 
         def work():
             self._log(f"Сравниваю «{la or 'Период А'}» и «{lb or 'Период Б'}»")
+            from comparison import run_comparison
+
             run_comparison(pa, pb, out_path, la, lb, log=self._log)
             self._ui(self._report_ready, out_path, "Сравнение готово")
 
@@ -646,150 +552,166 @@ class App(tk.Tk):
     # ============================================================
     # СТРАНИЦА: ПЛАНЫ МЕНЕДЖЕРОВ
     # ============================================================
-    def _build_page_plan(self):
-        p = self._pages["plan"]
-        actions = self._page_header(p, "Планы менеджеров", "Тыс. ₽ — попадают в лист «03а_План_менеджеров»")
+    def _build_page_plan(self) -> None:
+        """Показывает планы в одной таблице с полем для выбранной строки."""
+        page = self._pages["plan"]
+        actions = ttk.Frame(page)
+        actions.pack(fill="x", pady=(0, px(8)))
         self._new_mgr = tk.StringVar()
-        ui.label(actions, "Новый менеджер", "body", fg="text2", bg="bg").pack(side="left", padx=(0, px(8)))
-        add = ttk.Entry(actions, textvariable=self._new_mgr, width=22)
-        add.pack(side="left", padx=(0, px(8)))
-        add.bind("<Return>", lambda e: self._add_manager_ui())
-        ui.button(actions, "Добавить", self._add_manager_ui, on="bg", icon=ICON["add"]).pack(side="left")
+        ttk.Label(actions, text="Новый менеджер").pack(side="left", padx=(0, px(6)))
+        name_entry = ttk.Entry(actions, textvariable=self._new_mgr, width=27)
+        name_entry.pack(side="left", padx=(0, px(6)))
+        name_entry.bind("<Return>", lambda _: self._add_manager_ui())
+        ttk.Button(actions, text="Добавить", command=self._add_manager_ui).pack(side="left")
 
-        outer, body = ui.card(p, pad=8)
-        outer.pack(fill="both", expand=True, padx=px(32), pady=(0, px(12)))
-        canvas = tk.Canvas(body, bg=T["card"], highlightthickness=0)
-        sb = ttk.Scrollbar(body, orient="vertical", command=canvas.yview, style="Thin.Vertical.TScrollbar")
-        self._plan_inner = tk.Frame(canvas, bg=T["card"])
-        self._plan_inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        win = canvas.create_window((0, 0), window=self._plan_inner, anchor="nw")
-        canvas.bind("<Configure>", lambda e: canvas.itemconfig(win, width=e.width))
-        canvas.configure(yscrollcommand=sb.set)
-        canvas.pack(side="left", fill="both", expand=True)
-        sb.pack(side="right", fill="y")
-        self._bind_mousewheel(canvas)
+        editor = ttk.Frame(page)
+        editor.pack(fill="x", side="bottom", pady=(px(8), 0))
+        ttk.Label(editor, text="План выбранного менеджера, тыс. ₽").pack(side="left", padx=(0, px(6)))
+        self._plan_value = tk.StringVar()
+        self._plan_entry = ttk.Entry(editor, textvariable=self._plan_value, width=15, state="disabled")
+        self._plan_entry.pack(side="left")
+        self._plan_value.trace_add("write", self._edit_plan)
 
-        ui.label(self._plan_inner, "Менеджер", "caption", fg="text2").grid(
-            row=0, column=0, sticky="w", padx=px(12), pady=(px(6), px(4)))
-        ui.label(self._plan_inner, "План, тыс. ₽", "caption", fg="text2").grid(
-            row=0, column=1, sticky="w", padx=px(12), pady=(px(6), px(4)))
-        self._plan_inner.columnconfigure(0, weight=1)
+        tree = self._plan_table = ttk.Treeview(page, columns=("plan",), selectmode="browse", height=7)
+        tree.heading("#0", text="Менеджер", anchor="w")
+        tree.heading("plan", text="План, тыс. ₽", anchor="e")
+        tree.column("plan", width=px(145), stretch=False, anchor="e")
+        scrollbar = ttk.Scrollbar(page, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        tree.pack(fill="both", expand=True)
+        tree.bind("<<TreeviewSelect>>", self._select_plan)
+        tree.bind("<Double-1>", self._focus_plan_entry)
+        tree.bind("<Return>", self._focus_plan_entry)
 
         saved = self._cfg.get("manager_plan", {})
-        for name in dict.fromkeys(DEFAULT_MANAGERS + list(saved)):
-            self._add_plan_row(name, str(saved.get(name, "")))
+        if not isinstance(saved, dict):
+            saved = {}
+        for name in dict.fromkeys((*DEFAULT_MANAGERS, *saved)):
+            if name and name not in FORMER_MANAGERS:
+                self._add_plan_row(name, str(saved.get(name, "")))
 
-    def _add_plan_row(self, name, val=""):
-        idx = len(self._plan_vars) + 1
-        tk.Frame(self._plan_inner, bg=T["divider"], height=1).grid(row=idx * 2 - 1, column=0, columnspan=2,
-                                                                   sticky="ew", padx=px(8))
-        ui.label(self._plan_inner, name).grid(row=idx * 2, column=0, sticky="w", padx=px(12), pady=px(4))
-        var = tk.StringVar(value=val)
-        var.trace_add("write", lambda *_: self._schedule_plan_save())
-        self._plan_vars[name] = var
-        ttk.Entry(self._plan_inner, textvariable=var, width=16, justify="right").grid(
-            row=idx * 2, column=1, padx=px(12), pady=px(4))
+    def _add_plan_row(self, name: str, value: str = "") -> None:
+        """Добавляет менеджера в модель и таблицу."""
+        self._plans[name] = value
+        self._plan_table.insert("", "end", iid=name, text=name, values=(value,))
 
-    def _add_manager_ui(self):
+    def _select_plan(self, _event: tk.Event | None = None) -> None:
+        """Загружает план выбранного менеджера в поле редактирования."""
+        selection = self._plan_table.selection()
+        self._selected_manager = None
+        self._plan_value.set(self._plans[selection[0]] if selection else "")
+        self._selected_manager = selection[0] if selection else None
+        self._plan_entry.configure(state="normal" if selection else "disabled")
+
+    def _edit_plan(self, *_: str) -> None:
+        """Отражает ввод в строке таблицы и планирует сохранение."""
+        name = self._selected_manager
+        if name is None:
+            return
+        value = self._plan_value.get()
+        self._plans[name] = value
+        self._plan_table.set(name, "plan", value)
+        self._schedule_plan_save()
+
+    def _focus_plan_entry(self, _event: tk.Event | None = None) -> None:
+        """Переводит фокус в поле редактирования выбранной строки."""
+        self._select_plan()
+        if self._selected_manager is not None:
+            self._plan_entry.focus_set()
+            self._plan_entry.selection_range(0, "end")
+
+    def _add_manager_ui(self) -> None:
+        """Добавляет нового менеджера и открывает его план для ввода."""
         name = self._new_mgr.get().strip()
         if not name:
             return
-        if name in self._plan_vars:
-            messagebox.showinfo("", f"«{name}» уже есть.", parent=self)
+        if name in FORMER_MANAGERS:
+            messagebox.showinfo("Планы", f"«{name}» исключена из списка менеджеров.", parent=self)
+            return
+        if name in self._plans:
+            messagebox.showinfo("Планы", f"«{name}» уже есть.", parent=self)
             return
         self._add_plan_row(name)
         self._new_mgr.set("")
+        self._plan_table.selection_set(name)
+        self._plan_table.focus(name)
+        self._plan_table.see(name)
+        self._focus_plan_entry()
 
-    def _schedule_plan_save(self):
-        # Не на каждое нажатие клавиши, а через полсекунды после последнего
-        if getattr(self, "_plan_job", None):
+    def _schedule_plan_save(self) -> None:
+        """Сохраняет планы через полсекунды после последнего изменения."""
+        if self._plan_job is not None:
             self.after_cancel(self._plan_job)
         self._plan_job = self.after(500, self._save_plans)
 
-    def _save_plans(self):
+    def _save_plans(self) -> None:
+        """Сохраняет непустые планы в прежнем формате настроек."""
         self._plan_job = None
-        self._cfg["manager_plan"] = {n: v.get().strip() for n, v in self._plan_vars.items() if v.get().strip()}
+        self._cfg["manager_plan"] = {name: value.strip() for name, value in self._plans.items() if value.strip()}
         save_config(self._cfg)
 
-    def _get_plan_rub(self):
+    def _get_plan_rub(self) -> dict[str, float] | None:
+        """Переводит сохранённые в тысячах планы в рубли для анализа."""
         result = {}
-        for name, var in self._plan_vars.items():
-            val = var.get().strip().replace(",", ".").replace(" ", "").replace("\xa0", "")
-            if val:
+        for name, value in self._plans.items():
+            value = value.strip().replace(",", ".").replace(" ", "").replace("\xa0", "")
+            if value:
                 try:
-                    result[name] = float(val) * 1000
+                    result[name] = float(value) * 1000
                 except ValueError:
                     pass
         return result or None
 
-    # ============================================================
-    # СТРАНИЦА: ДАННЫЕ БУХГАЛТЕРИИ (редакторы справочников)
-    # ============================================================
-    def _build_page_data(self):
-        p = self._pages["data"]
-        self._page_header(p, "Данные бухгалтерии", "Справочники, которые используются при сверке")
-        outer, body = ui.card(p, pad=4)
-        outer.pack(fill="x", padx=px(32))
+    def _build_page_data(self) -> None:
+        """Добавляет кнопки редакторов справочников и подписи к файлам."""
+        page = self._pages["data"]
+        items = (
+            ("verified", "Верифицированные цифры", self._open_verified_editor, "verified_figures_editor"),
+            ("external", "Внешние доходы", self._open_external_editor, "external_income_editor"),
+            ("import", "Импорт «Доходы ГГГГ.xlsx»", self._open_dohody_import, "dohody_import_dialog"),
+            ("aliases", "Алиасы клиентов", self._open_aliases_editor, "client_aliases_editor"),
+        )
         self._data_rows = {}
-        items = [
-            ("verified", ICON["ok"], "Верифицированные цифры", self._open_verified_editor, VerifiedFiguresEditor),
-            ("external", ICON["money"], "Внешние доходы", self._open_external_editor, ExternalIncomeEditor),
-            ("import", ICON["import"], "Импорт «Доходы ГГГГ.xlsx»", self._open_dohody_import, DohodyImportDialog),
-            ("aliases", ICON["link"], "Алиасы клиентов", self._open_aliases_editor, ClientAliasesEditor),
-        ]
-        first = True
-        for key, icon, title, command, available in items:
-            if available is None:
+        page.columnconfigure(1, weight=1)
+        for row, (key, title, action, module) in enumerate(items):
+            if find_spec(module) is None:
                 continue
-            if not first:
-                tk.Frame(body, bg=T["divider"], height=1).pack(fill="x", padx=px(12))
-            first = False
-            self._data_rows[key] = self._settings_row(body, icon, title, command)
+            ttk.Button(page, text=title, command=action).grid(row=row, column=0, sticky="ew", pady=px(4))
+            caption = ttk.Label(page, wraplength=px(390))
+            caption.grid(row=row, column=1, sticky="w", padx=(px(10), 0))
+            self._data_rows[key] = caption
 
-    def _settings_row(self, parent, icon, title, command):
-        row = tk.Frame(parent, bg=T["card"], cursor="hand2")
-        row.pack(fill="x")
-        ic = ui.label(row, icon, "icon", fg="text2")
-        ic.pack(side="left", padx=(px(16), px(16)), pady=px(14))
-        text = tk.Frame(row, bg=T["card"])
-        text.pack(side="left", fill="x", expand=True)
-        t1 = ui.label(text, title, "body")
-        t1.pack(anchor="w")
-        t2 = ui.label(text, "", "caption", fg="text2")
-        t2.pack(anchor="w")
-        ch = ui.label(row, ICON["chev_right"], "icon_sm", fg="text2")
-        ch.pack(side="right", padx=px(16))
-        widgets = (row, ic, text, t1, t2, ch)
+    def _refresh_data_page(self) -> None:
+        """Объединяет повторные запросы и читает справочники вне потока Tk."""
+        if self._data_refresh_running:
+            self._data_refresh_pending = True
+            return
+        self._data_refresh_running = True
 
-        def paint(bg):
-            for w in widgets:
-                w.configure(bg=bg)
-        for w in widgets:
-            w.bind("<Button-1>", lambda e: command())
-            w.bind("<Enter>", lambda e: paint(T["subtle"]))
-            w.bind("<Leave>", lambda e: paint(T["card"]))
-        return t2
+        def read() -> None:
+            self._ui(self._show_data_captions, _data_captions())
 
-    def _refresh_data_page(self):
-        """Подписи строк — по текущему содержимому файлов."""
-        captions = {}
-        vf = _read_json(VERIFIED_PATH)
-        if vf:
-            captions["verified"] = (f"Годовые итоги · {vf.get('_год', '—')} · всего с программатиком "
-                                    f"{_fmt_k(vf.get('total_with_prog', 0))} ₽")
-        ext = _read_json(EXTERNAL_INCOME_PATH)
-        if ext:
-            n = sum(1 for k, v in ext.items() if not k.startswith('_') and isinstance(v, dict))
-            captions["external"] = f"Помесячно · {ext.get('_год', '—')} · статей: {n}"
-        captions["import"] = "Обновить внешние доходы из мастер-файла бухгалтерии"
-        al = _read_json(ALIASES_PATH)
-        captions["aliases"] = (f"Групп: {len(al.get('groups', []))} — объединение написаний клиентов"
-                               if al else "Объединение написаний клиентов")
+        threading.Thread(target=read, daemon=True).start()
+
+    def _show_data_captions(self, captions: dict[str, str]) -> None:
+        """Обновляет подписи и обрабатывает запрос, поступивший во время чтения."""
+        self._data_refresh_running = False
+        if self._data_refresh_pending:
+            self._data_refresh_pending = False
+            self._refresh_data_page()
+            return
         for key, lbl in self._data_rows.items():
             lbl.configure(text=captions.get(key, "Файл не найден"))
 
-    def _after_editor(self, dialog):
-        """После закрытия редактора — обновить подписи на странице «Данные»."""
+    def _open_data_dialog(self, module_name: str, class_name: str, path: str) -> None:
+        """Загружает окно по запросу и обновляет подписи после его закрытия."""
+        try:
+            dialog_class = getattr(import_module(module_name), class_name)
+        except ImportError as error:
+            messagebox.showerror("Ошибка", str(error), parent=self)
+            return
+        dialog = dialog_class(self, path)
         if dialog is not None and dialog.winfo_exists():
             self.wait_window(dialog)
         self._refresh_data_page()
@@ -798,20 +720,20 @@ class App(tk.Tk):
         if not os.path.exists(EXTERNAL_INCOME_PATH):
             messagebox.showerror("Нет файла", f"Файл не найден:\n{EXTERNAL_INCOME_PATH}", parent=self)
             return
-        self._after_editor(ExternalIncomeEditor(self, EXTERNAL_INCOME_PATH))
+        self._open_data_dialog("external_income_editor", "ExternalIncomeEditor", EXTERNAL_INCOME_PATH)
 
     def _open_dohody_import(self):
-        self._after_editor(DohodyImportDialog(self, EXTERNAL_INCOME_PATH))
+        self._open_data_dialog("dohody_import_dialog", "DohodyImportDialog", EXTERNAL_INCOME_PATH)
 
     def _open_aliases_editor(self):
         if not os.path.exists(ALIASES_PATH):
             save_json_default(ALIASES_PATH, {"_описание": "Правила нормализации клиентов.", "groups": []})
-        self._after_editor(ClientAliasesEditor(self, ALIASES_PATH))
+        self._open_data_dialog("client_aliases_editor", "ClientAliasesEditor", ALIASES_PATH)
 
     def _open_verified_editor(self):
         if not os.path.exists(VERIFIED_PATH):
             save_json_default(VERIFIED_PATH, DEFAULT_VERIFIED)
-        self._after_editor(VerifiedFiguresEditor(self, VERIFIED_PATH))
+        self._open_data_dialog("verified_figures_editor", "VerifiedFiguresEditor", VERIFIED_PATH)
 
 
 def save_json_default(path, data):

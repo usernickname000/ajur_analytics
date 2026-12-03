@@ -5,15 +5,17 @@
 # ============================================================
 
 import os
+import threading
 import tkinter as tk
+from queue import Empty, Queue
 from tkinter import filedialog, messagebox, ttk
 
 import dohody_import as di
 import ui_theme as ui
-from ui_theme import ICON, T, px
+from ui_theme import px
 
 
-class DohodyImportDialog(ui.FluentDialog):
+class DohodyImportDialog(ui.Dialog):
     """
     Выбрать файл → посмотреть отчёт (что распознано, что нет, где
     расхождения/выбросы) → применить (запись в external_income.json).
@@ -24,6 +26,7 @@ class DohodyImportDialog(ui.FluentDialog):
         self.external_json_path = external_json_path
         self.parsed = None
         self.xlsx_path = None
+        self._parse_job: str | None = None
         super().__init__(parent, "Импорт «Доходы ГГГГ.xlsx»",
                          "Статьи, которых нет в CRM, будут записаны в external_income.json. "
                          "Статьи из CRM (реклама, IC-доходы) только показываются для сверки.",
@@ -32,19 +35,17 @@ class DohodyImportDialog(ui.FluentDialog):
         self.show_modal(parent)
 
     def _build_ui(self):
-        pick = tk.Frame(self.body, bg=T['bg'])
+        pick = ttk.Frame(self.body)
         pick.pack(fill='x', pady=(0, px(12)))
         self.path_var = tk.StringVar(value="Файл не выбран")
         ttk.Entry(pick, textvariable=self.path_var, state='readonly').pack(side='left', fill='x', expand=True)
-        ui.button(pick, "Выбрать файл…", self._pick_file, on='bg', icon=ICON['file']).pack(
-            side='left', padx=(px(8), 0))
+        self.pick_btn = ttk.Button(pick, text="Выбрать файл…", command=self._pick_file)
+        self.pick_btn.pack(side='left', padx=(px(8), 0))
 
-        outer, body = ui.card(self.body, pad=8)
-        outer.pack(fill='both', expand=True)
-        self.report_box = tk.Text(body, wrap='word', font=ui.FONTS['mono'], relief='flat', bd=0,
-                                  bg=T['card'], fg=T['text'], padx=px(6), pady=px(4))
-        sb = ttk.Scrollbar(body, orient='vertical', command=self.report_box.yview,
-                           style='Thin.Vertical.TScrollbar')
+        body = ttk.Frame(self.body)
+        body.pack(fill='both', expand=True)
+        self.report_box = tk.Text(body, wrap='word', font='TkFixedFont', padx=px(6), pady=px(4))
+        sb = ttk.Scrollbar(body, orient='vertical', command=self.report_box.yview)
         self.report_box.configure(yscrollcommand=sb.set)
         sb.pack(side='right', fill='y')
         self.report_box.pack(side='left', fill='both', expand=True)
@@ -52,7 +53,7 @@ class DohodyImportDialog(ui.FluentDialog):
 
         self.hint.configure(text="Сначала отчёт, запись — только по «Применить»")
         self.add_button("Закрыть", self.destroy)
-        self.apply_btn = self.add_button("Применить", self._apply, kind="Accent")
+        self.apply_btn = self.add_button("Применить", self._apply)
         self.apply_btn.state(['disabled'])
 
     def _set_report(self, text):
@@ -61,7 +62,8 @@ class DohodyImportDialog(ui.FluentDialog):
         self.report_box.insert('1.0', text)
         self.report_box.configure(state='disabled')
 
-    def _pick_file(self):
+    def _pick_file(self) -> None:
+        """Показывает диалог выбора и запускает чтение Excel в фоне."""
         path = filedialog.askopenfilename(
             parent=self, title="Выберите файл Доходы ГГГГ.xlsx",
             filetypes=[("Excel файлы", "*.xlsx"), ("Все файлы", "*.*")])
@@ -69,16 +71,44 @@ class DohodyImportDialog(ui.FluentDialog):
             return
         self.xlsx_path = path
         self.path_var.set(path)
+        self.parsed = None
+        self.pick_btn.state(['disabled'])
+        self.apply_btn.state(['disabled'])
+        self._set_report("Читаю файл…")
+        results: Queue[tuple[di.ParsedWorkbook | None, str]] = Queue()
+
+        def parse() -> None:
+            try:
+                parsed = di.parse_workbook(path)
+                results.put((parsed, di.generate_report(parsed)))
+            except Exception as error:
+                results.put((None, str(error)))
+
+        threading.Thread(target=parse, daemon=True).start()
+        self._parse_job = self.after(50, self._show_preview, results)
+
+    def _show_preview(self, results: Queue[tuple[di.ParsedWorkbook | None, str]]) -> None:
+        """Применяет результат чтения в потоке Tk."""
         try:
-            self.parsed = di.parse_workbook(path)
-        except Exception as e:
-            self.parsed = None
-            self.apply_btn.state(['disabled'])
-            messagebox.showerror("Ошибка разбора файла", str(e), parent=self)
-            self._set_report(f"Не удалось разобрать файл:\n{e}")
+            self.parsed, report = results.get_nowait()
+        except Empty:
+            self._parse_job = self.after(50, self._show_preview, results)
             return
-        self._set_report(di.generate_report(self.parsed))
+        self._parse_job = None
+        self.pick_btn.state(['!disabled'])
+        if self.parsed is None:
+            self._set_report(f"Не удалось разобрать файл:\n{report}")
+            messagebox.showerror("Ошибка разбора файла", report, parent=self)
+            return
+        self._set_report(report)
         self.apply_btn.state(['!disabled'])
+
+    def destroy(self) -> None:
+        """Отменяет проверку результата при закрытии окна импорта."""
+        if self._parse_job is not None:
+            self.after_cancel(self._parse_job)
+            self._parse_job = None
+        super().destroy()
 
     def _apply(self):
         if self.parsed is None:

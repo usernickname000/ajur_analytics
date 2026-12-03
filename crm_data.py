@@ -13,6 +13,7 @@ from datetime import datetime
 
 import pandas as pd
 
+from manager_roster import FORMER_MANAGERS
 from paths import data_path
 
 
@@ -51,7 +52,8 @@ COL_NOMEN       = 'Номенклатура'
 EXCLUDE_MANAGERS = [
     'Алмазова А.', 'Василенко В.', 'Большакова М.',
     'Савиных Е.', 'Пирожкова Е.',
-    'Селиванова А.', 'Дмитриева Д.', 'Матвеева В.'
+    'Селиванова А.', 'Дмитриева Д.', 'Матвеева В.',
+    *FORMER_MANAGERS,
 ]
 
 EXCLUDE_PROJECTS = [

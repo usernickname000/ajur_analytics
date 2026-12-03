@@ -9,10 +9,10 @@ from tkinter import messagebox, ttk
 
 import ui_theme as ui
 from jsonio import save_json_atomic
-from ui_theme import ICON, T, px
+from ui_theme import px
 
 
-class ClientAliasesEditor(ui.FluentDialog):
+class ClientAliasesEditor(ui.Dialog):
     """Правила нормализации клиентов: каноничное имя + список начал слов для поиска."""
 
     def __init__(self, parent, json_path, **_):
@@ -84,39 +84,40 @@ class ClientAliasesEditor(ui.FluentDialog):
     # ── UI ─────────────────────────────────────────────────
 
     def _build_ui(self):
-        outer, body = ui.card(self.body, pad=8)
-        outer.pack(fill='both', expand=True)
+        body = ttk.Frame(self.body)
+        body.pack(fill='both', expand=True)
 
-        head = tk.Frame(body, bg=T['card'])
+        head = ttk.Frame(body)
         head.pack(fill='x', padx=px(8), pady=(px(4), px(4)))
-        ui.label(head, "Каноничное имя", 'caption', fg='text2', width=26, anchor='w').pack(side='left')
-        ui.label(head, "Образцы (через запятую)", 'caption', fg='text2', anchor='w').pack(side='left')
+        ttk.Label(head, text="Каноничное имя", width=26, anchor='w').pack(side='left')
+        ttk.Label(head, text="Образцы (через запятую)", anchor='w').pack(side='left')
 
-        canvas = tk.Canvas(body, bg=T['card'], highlightthickness=0)
-        scrollbar = ttk.Scrollbar(body, orient='vertical', command=canvas.yview,
-                                  style='Thin.Vertical.TScrollbar')
+        canvas = self._canvas = tk.Canvas(body, highlightthickness=0)
+        scrollbar = ttk.Scrollbar(body, orient='vertical', command=canvas.yview)
         canvas.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side='right', fill='y')
         canvas.pack(side='left', fill='both', expand=True)
-        self._scroll_frame = tk.Frame(canvas, bg=T['card'])
+        self._scroll_frame = ttk.Frame(canvas)
         win = canvas.create_window((0, 0), window=self._scroll_frame, anchor='nw')
         self._scroll_frame.bind('<Configure>', lambda e: canvas.configure(scrollregion=canvas.bbox('all')))
         canvas.bind('<Configure>', lambda e: canvas.itemconfig(win, width=e.width))
-        if hasattr(self.master, '_bind_mousewheel'):
-            self.master._bind_mousewheel(canvas)
-        self._canvas = canvas
+        self.bind('<MouseWheel>', lambda event: canvas.yview_scroll(-int(event.delta / 120), 'units'))
 
         for g in self.groups:
             self._add_row(g['canonical'], g['patterns'])
 
-        b = ui.button(self._footer_inner, "Добавить группу", self._add_row, icon=ICON['add'])
-        b.pack(side='left')
+        ttk.Button(self._footer_inner, text="Добавить группу", command=self._add_empty_group).pack(side='left')
         self.hint.pack_forget()
         self.add_button("Отмена", self.destroy)
-        self.add_button("Сохранить", self._save, kind="Accent")
+        self.add_button("Сохранить", self._save)
+
+    def _add_empty_group(self) -> None:
+        """Показывает новую строку после обновления размеров списка."""
+        self._add_row()
+        self.after_idle(self._canvas.yview_moveto, 1.0)
 
     def _add_row(self, canonical='', patterns=None):
-        row_frame = tk.Frame(self._scroll_frame, bg=T['card'])
+        row_frame = ttk.Frame(self._scroll_frame)
         row_frame.pack(fill='x', padx=px(8), pady=px(3))
         canonical_var = tk.StringVar(value=canonical)
         patterns_var = tk.StringVar(value=', '.join(patterns or []))
@@ -127,12 +128,9 @@ class ClientAliasesEditor(ui.FluentDialog):
             rd['frame'].destroy()
             self._rows.remove(rd)
 
-        ui.button(row_frame, "", remove, kind="Subtle", icon=ICON['close']).pack(side='right')
+        ttk.Button(row_frame, text="Удалить", command=remove).pack(side='right')
         ttk.Entry(row_frame, textvariable=patterns_var).pack(side='left', fill='x', expand=True, padx=(0, px(4)))
         self._rows.append(row_data)
-        # прокрутить вниз при добавлении
-        self._scroll_frame.update_idletasks()
-        self._canvas.yview_moveto(1.0)
 
 
 if __name__ == '__main__':

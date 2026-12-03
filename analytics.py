@@ -7,6 +7,7 @@
 
 import json
 import os
+from collections.abc import Callable
 
 import numpy as np
 import pandas as pd
@@ -1399,8 +1400,10 @@ def build_discounts(df_full, revenue_col, mask_no_events):
     }
 
 
-def export_report(export_data, output_path, log):
-    """Пишет листы в xlsx, оформляет и добавляет лист с графиками."""
+def export_report(export_data: dict[str, pd.DataFrame], output_path: str,
+                  log: Callable[[str], None]) -> None:
+    """Записывает оформленный Excel-отчёт с графиками за один проход."""
+    charts_added = False
     with pd.ExcelWriter(output_path, engine='openpyxl') as writer:
         for sheet_name, df_sheet in export_data.items():
             safe_name = sheet_name[:31]
@@ -1410,16 +1413,15 @@ def export_report(export_data, output_path, log):
             except Exception as e:
                 log(f"Ошибка при сохранении листа {safe_name}: {e}")
 
-    log("Строю графики...")
-    try:
-        from openpyxl import load_workbook
-        wb = load_workbook(output_path)
-        style_workbook(wb, log=log)
-        add_report_charts(wb)
-        wb.save(output_path)
+        log("Строю графики...")
+        try:
+            style_workbook(writer.book, log=log)
+            add_report_charts(writer.book)
+            charts_added = True
+        except Exception as e:
+            log(f"⚠ Графики не добавлены: {e}")
+    if charts_added:
         log("Графики добавлены ✅")
-    except Exception as e:
-        log(f"⚠ Графики не добавлены: {e}")
 
 
 def year_mismatch_warnings(df_full, ext_year, verified):
